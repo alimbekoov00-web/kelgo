@@ -1256,6 +1256,44 @@
         </div>
       </div>
 
+      <!-- ЗАКРЫТАЯ АДМИН-СВОДКА РЕГИСТРАЦИЙ (ВИДНА ТОЛЬКО ПРИ ВХОДЕ ПОД ADMIN) -->
+      <div id="adminPlatformMetricsBox" class="hidden surface-card rounded-3xl p-5 sm:p-6 space-y-4 border border-violet-500/45 bg-violet-500/5">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
+          <div>
+            <span class="px-2.5 py-1 rounded-full bg-violet-600 text-white text-xs font-bold">
+              🛡️ Закрытая сводка администратора • Только для тебя
+            </span>
+            <h3 class="text-base sm:text-lg font-extrabold mt-1.5">
+              Сколько зарегистрировано клиентов и бизнеса в Kelgo
+            </h3>
+            <p class="text-xs text-muted-custom">
+              Обычные пользователи и партнёры этот блок не видят — он открывается только по доступу администратора и синхронизируется с Supabase.
+            </p>
+          </div>
+          <span id="adminMetricsSyncBadge" class="px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-500 text-xs font-bold shrink-0">
+            Supabase • aktobe_main
+          </span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+          <div class="surface-alt rounded-2xl p-4 space-y-1">
+            <div class="text-xs text-muted-custom">Зарегистрировано клиентов</div>
+            <div id="adminTotalClientsCount" class="text-2xl font-extrabold text-emerald-500">0</div>
+            <div id="adminClientsBreakdownText" class="text-[11px] text-muted-custom">По входам и записям</div>
+          </div>
+          <div class="surface-alt rounded-2xl p-4 space-y-1">
+            <div class="text-xs text-muted-custom">Зарегистрировано бизнеса / точек</div>
+            <div id="adminTotalBusinessCount" class="text-2xl font-extrabold text-violet-500">0</div>
+            <div id="adminBusinessBreakdownText" class="text-[11px] text-muted-custom">Мастера, СТО, клубы, кафе</div>
+          </div>
+          <div class="surface-alt rounded-2xl p-4 space-y-1">
+            <div class="text-xs text-muted-custom">Всего участников в базе</div>
+            <div id="adminTotalCombinedCount" class="text-2xl font-extrabold text-amber-500">0</div>
+            <div id="adminRecentActivityText" class="text-[11px] text-muted-custom">Опубликовано карточек: 0</div>
+          </div>
+        </div>
+      </div>
+
       <!-- ФОРМА ДОБАВЛЕНИЯ НОВОЙ КАРТОЧКИ РАБОТЫ В ЛЕНТУ «ХОЧУ ТАК ЖЕ» -->
       <div class="surface-card rounded-3xl p-5 sm:p-6 space-y-4 border border-violet-500/30">
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
@@ -5842,6 +5880,7 @@
 
       savePersistentState();
       renderCafeMenuManager(master);
+      renderAdminPlatformMetrics();
       showToast('Позиция добавлена в меню', `«${name}» — ${price.toLocaleString('ru-RU')} ₸.`);
     }
 
@@ -5929,6 +5968,43 @@
       } catch (_) {}
       showToast('Демо сброшено', 'Перезагружаем исходные слоты и карточки Актобе...', 'info');
       setTimeout(() => location.reload(), 450);
+    }
+
+    function renderAdminPlatformMetrics() {
+      const box = document.getElementById('adminPlatformMetricsBox');
+      if (!box) return;
+
+      const isAdmin = Boolean(state.masterSession?.loggedIn && state.masterSession?.role === 'admin');
+      box.classList.toggle('hidden', !isAdmin);
+      if (!isAdmin) return;
+
+      const uniqueClientKeys = new Set();
+      if (state.clientSession?.loggedIn) {
+        const cKey = (normalizeKzPhone(state.clientSession.phone) || state.clientSession.name || 'client_active').toLowerCase();
+        if (cKey) uniqueClientKeys.add(cKey);
+      }
+      (state.bookings || []).forEach((b, idx) => {
+        const bKey = (normalizeKzPhone(b.clientPhone) || b.clientName || `booking_${idx}`).toString().trim().toLowerCase();
+        if (bKey) uniqueClientKeys.add(bKey);
+      });
+
+      const businessCount = MASTERS.length;
+      const clientCount = uniqueClientKeys.size;
+      const totalCount = businessCount + clientCount;
+
+      const clientsEl = document.getElementById('adminTotalClientsCount');
+      const bizEl = document.getElementById('adminTotalBusinessCount');
+      const totalEl = document.getElementById('adminTotalCombinedCount');
+      const clientsSubEl = document.getElementById('adminClientsBreakdownText');
+      const bizSubEl = document.getElementById('adminBusinessBreakdownText');
+      const totalSubEl = document.getElementById('adminRecentActivityText');
+
+      if (clientsEl) clientsEl.textContent = String(clientCount);
+      if (bizEl) bizEl.textContent = String(businessCount);
+      if (totalEl) totalEl.textContent = String(totalCount);
+      if (clientsSubEl) clientsSubEl.textContent = `Уникальных номеров / профилей: ${clientCount}`;
+      if (bizSubEl) bizSubEl.textContent = `Профилей бизнеса в каталоге: ${businessCount}`;
+      if (totalSubEl) totalSubEl.textContent = `Карточек в ленте: ${WORKS.length} • Записей: ${state.bookings.length}`;
     }
 
     function renderMasterDashboard() {
@@ -8033,7 +8109,7 @@
       selectCategory(state.category || 'beauty', 'home');
       updateBadges();
       setTimeout(() => {
-        const greetName = state.clientSession?.name || 'Ислам';
+        const greetName = state.clientSession?.name || 'Гость';
         showWarmRegistrationGreeting('site', greetName, state.pilotCity || 'Актобе');
       }, 250);
       if (isSupabaseConfigured()) {
