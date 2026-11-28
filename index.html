@@ -1296,6 +1296,25 @@
             <div id="adminTodayVisitorsCount" class="text-2xl font-extrabold text-cyan-500">0</div>
             <div id="adminTodayVisitorsBreakdownText" class="text-[11px] text-muted-custom">Уникальных визитов за сегодня</div>
           </div>
+          <div class="surface-alt rounded-2xl p-4 space-y-1 border border-sky-500/30">
+            <div class="text-xs text-muted-custom">Зашло за 7 дней</div>
+            <div id="adminSevenDaysVisitorsCount" class="text-2xl font-extrabold text-sky-500">0</div>
+            <div id="adminSevenDaysVisitorsBreakdownText" class="text-[11px] text-muted-custom">Уникальных сессий за неделю</div>
+          </div>
+        </div>
+
+        <div class="surface-alt rounded-2xl p-3.5 space-y-2.5">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="text-xs font-bold text-secondary-custom">Заходы по дням (последние 7 дней)</span>
+            <button
+              type="button"
+              onclick="refreshAdminCloudStats()"
+              class="px-3 py-1 rounded-xl surface-card hover:border-violet-500/40 text-[11px] font-bold text-violet-500 transition"
+            >
+              ↻ Обновить из Supabase
+            </button>
+          </div>
+          <div id="adminSevenDaysBreakdownList" class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-xs"></div>
         </div>
       </div>
 
@@ -6027,6 +6046,28 @@
         todaySubEl.textContent = `Сессий за ${todayVisitsInfo.dateKey || 'сегодня'} • Открытий: ${todayVisitsInfo.totalHits}`;
       }
 
+      const sevenDaysInfo = typeof getSevenDaysVisitsSummary === 'function'
+        ? getSevenDaysVisitsSummary()
+        : { count: 0, totalHits: 0, days: [] };
+      const sevenEl = document.getElementById('adminSevenDaysVisitorsCount');
+      const sevenSubEl = document.getElementById('adminSevenDaysVisitorsBreakdownText');
+      const sevenListEl = document.getElementById('adminSevenDaysBreakdownList');
+      if (sevenEl) sevenEl.textContent = String(sevenDaysInfo.count);
+      if (sevenSubEl) {
+        sevenSubEl.textContent = `За 7 дней • Открытий: ${sevenDaysInfo.totalHits}`;
+      }
+      if (sevenListEl) {
+        sevenListEl.innerHTML = (sevenDaysInfo.days || [])
+          .map((d) => `
+            <div class="surface-card rounded-xl px-2.5 py-2 text-center space-y-0.5">
+              <div class="text-[10px] text-muted-custom">${d.shortLabel}</div>
+              <div class="text-sm font-extrabold text-sky-500">${d.count}</div>
+              <div class="text-[10px] text-muted-custom">${d.totalHits} откр.</div>
+            </div>
+          `)
+          .join('');
+      }
+
       if (clientsEl) clientsEl.textContent = String(clientCount);
       if (bizEl) bizEl.textContent = String(businessCount);
       if (totalEl) totalEl.textContent = String(totalCount);
@@ -8135,6 +8176,19 @@
       } catch (_) {}
     }
 
+    function getDateKeysLastNDays(daysCount) {
+      const keys = [];
+      const now = new Date();
+      for (let i = daysCount - 1; i >= 0; i--) {
+        const dt = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+        const y = dt.getFullYear();
+        const m = String(dt.getMonth() + 1).padStart(2, '0');
+        const d = String(dt.getDate()).padStart(2, '0');
+        keys.push(`${y}-${m}-${d}`);
+      }
+      return keys;
+    }
+
     function getTodayVisitsSummary() {
       const dateKey = getLocalTodayKey();
       const mapObj = loadLocalDailyVisitsMap();
@@ -8145,6 +8199,67 @@
         count: visitors.length,
         totalHits: Number(dayEntry.totalHits || visitors.length || 0)
       };
+    }
+
+    function getSevenDaysVisitsSummary() {
+      const keys = getDateKeysLastNDays(7);
+      const mapObj = loadLocalDailyVisitsMap();
+      const uniqueIds = new Set();
+      let totalHits = 0;
+
+      const days = keys.map((key) => {
+        const entry = mapObj[key] || { visitors: [], totalHits: 0 };
+        const visitors = Array.isArray(entry.visitors) ? entry.visitors : [];
+        visitors.forEach((id) => uniqueIds.add(id));
+        const hits = Number(entry.totalHits || visitors.length || 0);
+        totalHits += hits;
+        return {
+          dateKey: key,
+          shortLabel: key.slice(5),
+          count: visitors.length,
+          totalHits: hits
+        };
+      });
+
+      return {
+        count: uniqueIds.size,
+        totalHits,
+        days
+      };
+    }
+
+    async function refreshAdminCloudStats() {
+      await recordAndSyncTodaySiteVisit();
+      const client = initSupabaseClient();
+      if (client) {
+        try {
+          const keys = getDateKeysLastNDays(7);
+          const { data, error } = await client
+            .from('kelgo_daily_visits')
+            .select('visit_date, visitor_ids, total_hits')
+            .in('visit_date', keys);
+
+          if (!error && Array.isArray(data)) {
+            const mapObj = loadLocalDailyVisitsMap();
+            data.forEach((row) => {
+              if (!row || !row.visit_date) return;
+              const prev = mapObj[row.visit_date] || { visitors: [], totalHits: 0 };
+              const prevIds = Array.isArray(prev.visitors) ? prev.visitors : [];
+              const cloudIds = Array.isArray(row.visitor_ids) ? row.visitor_ids : [];
+              const merged = Array.from(new Set([...prevIds, ...cloudIds]));
+              const mergedHits = Math.max(Number(prev.totalHits || 0), Number(row.total_hits || 0));
+              mapObj[row.visit_date] = { visitors: merged, totalHits: mergedHits };
+            });
+            saveLocalDailyVisitsMap(mapObj);
+          }
+        } catch (_) {}
+      }
+      if (typeof renderAdminPlatformMetrics === 'function') {
+        renderAdminPlatformMetrics();
+      }
+      if (typeof showToast === 'function') {
+        showToast('Статистика обновлена', 'Показаны данные за сегодня и за последние 7 дней.', 'info');
+      }
     }
 
     async function recordAndSyncTodaySiteVisit() {
