@@ -1256,6 +1256,41 @@
         </div>
       </div>
 
+      <!-- СТАТИСТИКА ПРОСМОТРОВ КАРТОЧЕК И ЗАХОДОВ ДЛЯ ТОЧКИ / МАСТЕРА -->
+      <div id="masterCardViewsStatsBox" class="surface-card rounded-3xl p-4 sm:p-5 space-y-3 border border-cyan-500/30">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <span class="px-2.5 py-0.5 rounded-full bg-cyan-500/15 text-cyan-500 text-xs font-bold">
+              👁 Статистика точек и просмотров карточек
+            </span>
+            <h3 id="masterCardViewsTitle" class="text-base font-extrabold mt-1">
+              Сколько зашло на сайт и посмотрело карточки выбранной точки
+            </h3>
+          </div>
+          <span id="masterCardViewsConversionBadge" class="px-3 py-1 rounded-full bg-emerald-500/15 text-emerald-500 text-xs font-bold shrink-0">
+            Конверсия в запись: 0%
+          </span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div class="surface-alt rounded-2xl p-3.5 space-y-1">
+            <div class="text-xs text-muted-custom">Зашло на сайт сегодня</div>
+            <div id="masterSiteTodayVisitorsCount" class="text-xl font-extrabold text-sky-500">0</div>
+            <div id="masterSiteSevenDaysVisitorsText" class="text-[11px] text-muted-custom">За 7 дней: 0 визитов</div>
+          </div>
+          <div class="surface-alt rounded-2xl p-3.5 space-y-1">
+            <div class="text-xs text-muted-custom">Просмотры карточек точки (сегодня)</div>
+            <div id="masterCardViewsTodayCount" class="text-xl font-extrabold text-cyan-500">0</div>
+            <div id="masterCardViewsSevenDaysText" class="text-[11px] text-muted-custom">За 7 дней: 0 просмотров</div>
+          </div>
+          <div class="surface-alt rounded-2xl p-3.5 space-y-1">
+            <div class="text-xs text-muted-custom">Всего просмотров и открытий формы</div>
+            <div id="masterCardViewsTotalCount" class="text-xl font-extrabold text-violet-500">0</div>
+            <div id="masterCardBookingClicksText" class="text-[11px] text-muted-custom">Нажатий «Занять слот»: 0</div>
+          </div>
+        </div>
+      </div>
+
       <!-- ЗАКРЫТАЯ АДМИН-СВОДКА РЕГИСТРАЦИЙ (ВИДНА ТОЛЬКО ПРИ ВХОДЕ ПОД ADMIN) -->
       <div id="adminPlatformMetricsBox" class="hidden surface-card rounded-3xl p-5 sm:p-6 space-y-4 border border-violet-500/45 bg-violet-500/5">
         <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 border-b border-[var(--border-subtle)]">
@@ -4577,6 +4612,9 @@
       }
 
       emptyEl.classList.add('hidden');
+      if (typeof recordWorkCardsImpressions === 'function') {
+        recordWorkCardsImpressions(filtered);
+      }
       grid.innerHTML = filtered
         .map((work) => {
           const master = getMasterById(work.masterId);
@@ -4708,6 +4746,9 @@
     function openBookingModal(workId) {
       const work = WORKS.find((w) => w.id === workId);
       if (!work) return;
+      if (typeof recordWorkCardInteraction === 'function') {
+        recordWorkCardInteraction(work, 'open_booking');
+      }
 
       const master = getMasterById(work.masterId);
       state.modal.workId = work.id;
@@ -6209,6 +6250,7 @@
               )
               .join('');
 
+      renderMasterCardViewsStats(master);
       renderMasterRatingSystem(master, effectiveRate);
       renderMasterPublishedWorks(master);
       renderCafeMenuManager(master);
@@ -7759,6 +7801,7 @@
             pilotCity: state.pilotCity,
             exportedAt: new Date().toISOString(),
             activeSubscription: state.activeSubscription,
+        cardViewsMap: loadCardViewsMap(),
             pilotChecklist: state.pilotChecklist,
             bookings: state.bookings,
           customWorks: WORKS.filter((w) => w.isCustom),
@@ -8046,6 +8089,28 @@
       }
       if (Array.isArray(saved.pilotChecklist)) state.pilotChecklist = saved.pilotChecklist;
       if (saved.activeSubscription) state.activeSubscription = saved.activeSubscription;
+      if (saved.cardViewsMap && typeof saved.cardViewsMap === 'object') {
+        const localMap = loadCardViewsMap();
+        const mergedMap = { ...saved.cardViewsMap };
+        Object.keys(localMap).forEach((dk) => {
+          const prev = mergedMap[dk] || { byMaster: {}, byWork: {}, bookingClicksByMaster: {} };
+          const cur = localMap[dk] || {};
+          const byMaster = { ...(prev.byMaster || {}) };
+          Object.keys(cur.byMaster || {}).forEach((mid) => {
+            byMaster[mid] = Math.max(Number(byMaster[mid] || 0), Number(cur.byMaster[mid] || 0));
+          });
+          const byWork = { ...(prev.byWork || {}) };
+          Object.keys(cur.byWork || {}).forEach((wid) => {
+            byWork[wid] = Math.max(Number(byWork[wid] || 0), Number(cur.byWork[wid] || 0));
+          });
+          const bookingClicksByMaster = { ...(prev.bookingClicksByMaster || {}) };
+          Object.keys(cur.bookingClicksByMaster || {}).forEach((mid) => {
+            bookingClicksByMaster[mid] = Math.max(Number(bookingClicksByMaster[mid] || 0), Number(cur.bookingClicksByMaster[mid] || 0));
+          });
+          mergedMap[dk] = { ...prev, byMaster, byWork, bookingClicksByMaster };
+        });
+        saveCardViewsMap(mergedMap);
+      }
       if (Array.isArray(saved.favoriteMasterIds)) state.favoriteMasterIds = saved.favoriteMasterIds;
       if (Array.isArray(saved.bookings)) state.bookings = saved.bookings;
       if (Array.isArray(saved.allWorkIds)) {
@@ -8226,6 +8291,156 @@
         totalHits,
         days
       };
+    }
+
+    const CARD_VIEWS_LOCAL_KEY = 'kelgo_card_views_v1';
+
+    function loadCardViewsMap() {
+      try {
+        const raw = localStorage.getItem(CARD_VIEWS_LOCAL_KEY);
+        const parsed = raw ? JSON.parse(raw) : {};
+        return parsed && typeof parsed === 'object' ? parsed : {};
+      } catch (_) {
+        return {};
+      }
+    }
+
+    function saveCardViewsMap(mapObj) {
+      try {
+        localStorage.setItem(CARD_VIEWS_LOCAL_KEY, JSON.stringify(mapObj));
+      } catch (_) {}
+    }
+
+    function ensureCardViewDayRecord(mapObj, dateKey) {
+      if (!mapObj[dateKey]) {
+        mapObj[dateKey] = { byMaster: {}, byWork: {}, bookingClicksByMaster: {} };
+      }
+      if (!mapObj[dateKey].byMaster) mapObj[dateKey].byMaster = {};
+      if (!mapObj[dateKey].byWork) mapObj[dateKey].byWork = {};
+      if (!mapObj[dateKey].bookingClicksByMaster) mapObj[dateKey].bookingClicksByMaster = {};
+      return mapObj[dateKey];
+    }
+
+    function recordWorkCardsImpressions(worksList) {
+      if (!Array.isArray(worksList) || worksList.length === 0) return;
+      const dateKey = typeof getLocalTodayKey === 'function' ? getLocalTodayKey() : 'today';
+      const sid = typeof getOrCreateVisitorSessionId === 'function' ? getOrCreateVisitorSessionId() : 'sess';
+      const mapObj = loadCardViewsMap();
+      const dayRec = ensureCardViewDayRecord(mapObj, dateKey);
+      let changed = false;
+
+      worksList.slice(0, 12).forEach((w) => {
+        if (!w || !w.id) return;
+        const mId = w.masterId || 'unassigned';
+        const viewKey = `${sid}__${w.id}`;
+        if (!dayRec.byWork[w.id]) dayRec.byWork[w.id] = 0;
+        if (!dayRec.byMaster[mId]) dayRec.byMaster[mId] = 0;
+        if (!dayRec._seen) dayRec._seen = {};
+        if (!dayRec._seen[viewKey]) {
+          dayRec._seen[viewKey] = true;
+          dayRec.byWork[w.id] += 1;
+          dayRec.byMaster[mId] += 1;
+          changed = true;
+        }
+      });
+
+      if (changed) {
+        saveCardViewsMap(mapObj);
+      }
+    }
+
+    function recordWorkCardInteraction(work, actionType = 'open_booking') {
+      if (!work) return;
+      const dateKey = typeof getLocalTodayKey === 'function' ? getLocalTodayKey() : 'today';
+      const mapObj = loadCardViewsMap();
+      const dayRec = ensureCardViewDayRecord(mapObj, dateKey);
+      const mId = work.masterId || 'unassigned';
+      if (actionType === 'open_booking') {
+        dayRec.bookingClicksByMaster[mId] = Number(dayRec.bookingClicksByMaster[mId] || 0) + 1;
+        dayRec.byMaster[mId] = Number(dayRec.byMaster[mId] || 0) + 1;
+        if (work.id) {
+          dayRec.byWork[work.id] = Number(dayRec.byWork[work.id] || 0) + 1;
+        }
+      }
+      saveCardViewsMap(mapObj);
+    }
+
+    function getMasterCardViewsSummary(masterId) {
+      const dateKey = typeof getLocalTodayKey === 'function' ? getLocalTodayKey() : 'today';
+      const keys7 = typeof getDateKeysLastNDays === 'function' ? getDateKeysLastNDays(7) : [dateKey];
+      const mapObj = loadCardViewsMap();
+
+      const todayRec = mapObj[dateKey] || {};
+      const todayViews = Number((todayRec.byMaster && todayRec.byMaster[masterId]) || 0);
+      const todayClicks = Number((todayRec.bookingClicksByMaster && todayRec.bookingClicksByMaster[masterId]) || 0);
+
+      let sevenDaysViews = 0;
+      let sevenDaysClicks = 0;
+      keys7.forEach((k) => {
+        const rec = mapObj[k] || {};
+        sevenDaysViews += Number((rec.byMaster && rec.byMaster[masterId]) || 0);
+        sevenDaysClicks += Number((rec.bookingClicksByMaster && rec.bookingClicksByMaster[masterId]) || 0);
+      });
+
+      let totalViews = 0;
+      let totalClicks = 0;
+      Object.keys(mapObj).forEach((k) => {
+        const rec = mapObj[k] || {};
+        totalViews += Number((rec.byMaster && rec.byMaster[masterId]) || 0);
+        totalClicks += Number((rec.bookingClicksByMaster && rec.bookingClicksByMaster[masterId]) || 0);
+      });
+
+      const conversionPct = totalViews > 0 ? Math.min(100, Math.round((totalClicks / totalViews) * 100)) : 0;
+      return {
+        todayViews,
+        sevenDaysViews,
+        totalViews,
+        todayClicks,
+        sevenDaysClicks,
+        totalClicks,
+        conversionPct
+      };
+    }
+
+    function renderMasterCardViewsStats(master) {
+      const box = document.getElementById('masterCardViewsStatsBox');
+      if (!box || !master) return;
+
+      const isAdmin = Boolean(
+        state.masterSession?.loggedIn &&
+        (state.masterSession?.role === 'admin' || String(state.masterSession?.login || '').trim().toLowerCase() === 'admin')
+      );
+
+      const todaySite = typeof getTodayVisitsSummary === 'function' ? getTodayVisitsSummary() : { count: 0 };
+      const sevenSite = typeof getSevenDaysVisitsSummary === 'function' ? getSevenDaysVisitsSummary() : { count: 0 };
+      const cardStats = getMasterCardViewsSummary(master.id);
+
+      const titleEl = document.getElementById('masterCardViewsTitle');
+      if (titleEl) {
+        titleEl.textContent = isAdmin
+          ? `Сводка просмотров по выбранному профилю: ${master.name || 'Точка'}`
+          : `Статистика моей точки: ${master.name || 'Мой профиль'}`;
+      }
+
+      const siteTodayEl = document.getElementById('masterSiteTodayVisitorsCount');
+      const siteSevenEl = document.getElementById('masterSiteSevenDaysVisitorsText');
+      const viewsTodayEl = document.getElementById('masterCardViewsTodayCount');
+      const viewsSevenEl = document.getElementById('masterCardViewsSevenDaysText');
+      const viewsTotalEl = document.getElementById('masterCardViewsTotalCount');
+      const clicksTextEl = document.getElementById('masterCardBookingClicksText');
+      const convBadgeEl = document.getElementById('masterCardViewsConversionBadge');
+
+      if (siteTodayEl) siteTodayEl.textContent = String(todaySite.count);
+      if (siteSevenEl) siteSevenEl.textContent = `За 7 дней на сайте: ${sevenSite.count}`;
+      if (viewsTodayEl) viewsTodayEl.textContent = String(cardStats.todayViews);
+      if (viewsSevenEl) viewsSevenEl.textContent = `За 7 дней: ${cardStats.sevenDaysViews}`;
+      if (viewsTotalEl) viewsTotalEl.textContent = String(cardStats.totalViews);
+      if (clicksTextEl) {
+        clicksTextEl.textContent = `Открытий формы записи: ${cardStats.totalClicks} (сегодня: ${cardStats.todayClicks})`;
+      }
+      if (convBadgeEl) {
+        convBadgeEl.textContent = `Переход в запись: ${cardStats.conversionPct}%`;
+      }
     }
 
     async function refreshAdminCloudStats() {
