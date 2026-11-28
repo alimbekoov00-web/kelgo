@@ -1291,6 +1291,11 @@
             <div id="adminTotalCombinedCount" class="text-2xl font-extrabold text-amber-500">0</div>
             <div id="adminRecentActivityText" class="text-[11px] text-muted-custom">Опубликовано карточек: 0</div>
           </div>
+          <div class="surface-alt rounded-2xl p-4 space-y-1 border border-cyan-500/30">
+            <div class="text-xs text-muted-custom">Зашло сегодня на сайт</div>
+            <div id="adminTodayVisitorsCount" class="text-2xl font-extrabold text-cyan-500">0</div>
+            <div id="adminTodayVisitorsBreakdownText" class="text-[11px] text-muted-custom">Уникальных визитов за сегодня</div>
+          </div>
         </div>
       </div>
 
@@ -5307,6 +5312,7 @@
       closeBookingModal();
       savePersistentState();
       updateBadges();
+      recordAndSyncTodaySiteVisit();
       renderFeed();
       if (state.tab === 'master') renderMasterDashboard();
       if (state.tab === 'client') {
@@ -6010,6 +6016,16 @@
       const clientsSubEl = document.getElementById('adminClientsBreakdownText');
       const bizSubEl = document.getElementById('adminBusinessBreakdownText');
       const totalSubEl = document.getElementById('adminRecentActivityText');
+
+      const todayVisitsInfo = typeof getTodayVisitsSummary === 'function'
+        ? getTodayVisitsSummary()
+        : { count: 0, totalHits: 0, dateKey: '' };
+      const todayEl = document.getElementById('adminTodayVisitorsCount');
+      const todaySubEl = document.getElementById('adminTodayVisitorsBreakdownText');
+      if (todayEl) todayEl.textContent = String(todayVisitsInfo.count);
+      if (todaySubEl) {
+        todaySubEl.textContent = `Сессий за ${todayVisitsInfo.dateKey || 'сегодня'} • Открытий: ${todayVisitsInfo.totalHits}`;
+      }
 
       if (clientsEl) clientsEl.textContent = String(clientCount);
       if (bizEl) bizEl.textContent = String(businessCount);
@@ -8079,6 +8095,113 @@
     }
 
     const STORAGE_KEY = 'kelgo_aktobe_clean_v2';
+    const VISITOR_SESSION_KEY = 'kelgo_visitor_sid_v1';
+    const DAILY_VISITS_LOCAL_KEY = 'kelgo_daily_visits_v1';
+
+    function getLocalTodayKey() {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, '0');
+      const d = String(now.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function getOrCreateVisitorSessionId() {
+      try {
+        let sid = localStorage.getItem(VISITOR_SESSION_KEY);
+        if (!sid) {
+          sid = 'v_' + Math.random().toString(36).slice(2, 10) + '_' + Date.now().toString(36);
+          localStorage.setItem(VISITOR_SESSION_KEY, sid);
+        }
+        return sid;
+      } catch (_) {
+        return 'v_anon';
+      }
+    }
+
+    function loadLocalDailyVisitsMap() {
+      try {
+        const raw = localStorage.getItem(DAILY_VISITS_LOCAL_KEY);
+        const parsed = raw ? JSON.parse(raw) : {};
+        return parsed && typeof parsed === 'object' ? parsed : {};
+      } catch (_) {
+        return {};
+      }
+    }
+
+    function saveLocalDailyVisitsMap(mapObj) {
+      try {
+        localStorage.setItem(DAILY_VISITS_LOCAL_KEY, JSON.stringify(mapObj));
+      } catch (_) {}
+    }
+
+    function getTodayVisitsSummary() {
+      const dateKey = getLocalTodayKey();
+      const mapObj = loadLocalDailyVisitsMap();
+      const dayEntry = mapObj[dateKey] || { visitors: [], totalHits: 0 };
+      const visitors = Array.isArray(dayEntry.visitors) ? dayEntry.visitors : [];
+      return {
+        dateKey,
+        count: visitors.length,
+        totalHits: Number(dayEntry.totalHits || visitors.length || 0)
+      };
+    }
+
+    async function recordAndSyncTodaySiteVisit() {
+      const dateKey = getLocalTodayKey();
+      const sid = getOrCreateVisitorSessionId();
+      const mapObj = loadLocalDailyVisitsMap();
+      if (!mapObj[dateKey]) {
+        mapObj[dateKey] = { visitors: [], totalHits: 0 };
+      }
+      if (!Array.isArray(mapObj[dateKey].visitors)) {
+        mapObj[dateKey].visitors = [];
+      }
+      if (!mapObj[dateKey].visitors.includes(sid)) {
+        mapObj[dateKey].visitors.push(sid);
+      }
+      mapObj[dateKey].totalHits = Number(mapObj[dateKey].totalHits || 0) + 1;
+      saveLocalDailyVisitsMap(mapObj);
+
+      const client = initSupabaseClient();
+      if (!client) return;
+
+      try {
+        const { data: existingRow, error: selErr } = await client
+          .from('kelgo_daily_visits')
+          .select('visit_date, visitor_ids, total_hits')
+          .eq('visit_date', dateKey)
+          .maybeSingle();
+
+        if (!selErr) {
+          const cloudIds = Array.isArray(existingRow?.visitor_ids) ? existingRow.visitor_ids : [];
+          const mergedIds = Array.from(new Set([...cloudIds, ...mapObj[dateKey].visitors]));
+          const mergedHits = Math.max(Number(existingRow?.total_hits || 0), Number(mapObj[dateKey].totalHits || 0));
+
+          await client
+            .from('kelgo_daily_visits')
+            .upsert(
+              {
+                visit_date: dateKey,
+                visitor_ids: mergedIds,
+                unique_count: mergedIds.length,
+                total_hits: mergedHits,
+                updated_at: new Date().toISOString()
+              },
+              { onConflict: 'visit_date' }
+            );
+
+          mapObj[dateKey] = { visitors: mergedIds, totalHits: mergedHits };
+          saveLocalDailyVisitsMap(mapObj);
+        }
+      } catch (_) {
+        // Fallback: local counter still works cleanly even if table kelgo_daily_visits is not created yet
+      }
+
+      if (typeof renderAdminPlatformMetrics === 'function') {
+        renderAdminPlatformMetrics();
+      }
+    }
 
     function savePersistentState() {
       try {
