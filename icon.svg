@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="kelgoGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#7C2AE8" />
+      <stop offset="100%" stop-color="#12947F" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="128" fill="url(#kelgoGrad)" />
+  <path d="M168 124V388" stroke="#FFFFFF" stroke-width="58" stroke-linecap="round" />
+  <path d="M352 132L194 256L352 380" stroke="#FFFFFF" stroke-width="58" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+</svg>

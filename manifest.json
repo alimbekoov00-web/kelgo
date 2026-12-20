@@ -1,0 +1,20 @@
+{
+  "name": "Kelgo — запись и услуги",
+  "short_name": "Kelgo",
+  "description": "Платформа онлайн-записи, услуг и бронирования в Казахстане.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F8F7FC",
+  "theme_color": "#7C2AE8",
+  "lang": "ru",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
